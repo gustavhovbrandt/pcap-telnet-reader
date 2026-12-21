@@ -1,1 +1,6 @@
+# Utdata och temporära filer
+resultat.csv
+*.tmp
 
+# Hemligheter
+.env
