@@ -77,6 +77,18 @@ if ! command -v tshark >/dev/null 2>&1; then
     exit 3
 fi
 
+# Kontrollera att filen verkligen är en pcap/pcapng innan analysen.
+# Vi tittar på filens första 4 byte (filsignaturen), inte på filnamnet.
+signatur=$(head -c 4 "$pcap" | od -An -tx1 | tr -d ' \n')
+case "$signatur" in
+    d4c3b2a1|a1b2c3d4|4d3cb2a1|a1b23c4d|0a0d0d0a) ;;
+    *) echo "Fel: '$pcap' är inte en giltig pcap-fil." >&2; exit 1 ;;
+esac
+# tshark måste också kunna öppna filen (fångar t.ex. trasiga filer).
+if ! tshark -r "$pcap" -c 1 >/dev/null 2>&1; then
+    echo "Fel: tshark kan inte läsa '$pcap'. Filen kan vara skadad." >&2
+    exit 1
+fi
 # visa_session: skriver ut hela telnet-samtalet (båda riktningar), likt
 # "Follow TCP Stream" i Wireshark. Loopar över varje telnet-ström.
 visa_session() {
