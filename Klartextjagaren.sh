@@ -2,11 +2,15 @@
 # Klartextjägaren
 # Läser en pcap-fil och letar efter telnet-inloggningar som skickats i
 # klartext. Fynd skrivs ut i terminalen och sparas i en CSV-fil.
+# Lösenord maskeras i utskriften som standard (se --visa-losenord).
 
 # Avbryt vid oansatta variabler (-u) och fånga fel i pipes (pipefail).
 set -uo pipefail
 
-VERSION="0.3.0"
+VERSION="0.4.0"
+
+# Värdet som visas i stället för ett lösenord när maskering är aktiv.
+MASK="********"
 
 # usage: skriver ut hjälptexten (visas med -h/--help eller vid fel).
 usage() {
@@ -21,8 +25,10 @@ Flaggor:
     -v, --version    Visa version
     -s, --session    Skriv ut hela telnet-sessionen (båda riktningar)
     -i, --info       Förklara varför telnet är osäkert
+    --visa-losenord  Visa lösenord i klartext (maskeras annars)
     (ingen flagga)   Leta efter klartextinloggningar och spara till CSV
 
+Lösenord maskeras som standard i både terminalen och resultat.csv.
 Exit-koder: 0 = ok, 1 = filproblem, 2 = användningsfel, 3 = tshark saknas.
 HJALP
 }
@@ -46,13 +52,15 @@ INFO
 # Läs av vilka flaggor och vilken fil användaren angav.
 mode="detect"
 pcap=""
+visa_losenord="nej"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -h|--help)    usage; exit 0 ;;
         -v|--version) echo "Klartextjägaren $VERSION"; exit 0 ;;
         -i|--info)    info; exit 0 ;;
-        -s|--session) mode="session"; shift ;;
+        -s|--session)    mode="session"; shift ;;
+        --visa-losenord) visa_losenord="ja"; shift ;;
         -*)           echo "Fel: okänd flagga '$1'" >&2; usage >&2; exit 2 ;;
         *)            pcap="$1"; shift ;;
     esac
@@ -89,6 +97,86 @@ if ! tshark -r "$pcap" -c 1 >/dev/null 2>&1; then
     echo "Fel: tshark kan inte läsa '$pcap'. Filen kan vara skadad." >&2
     exit 1
 fi
+# Varna tydligt om användaren valt att visa lösenord i klartext.
+if [[ "$visa_losenord" == "ja" ]]; then
+    echo "VARNING: --visa-losenord är aktivt. Lösenord skrivs i klartext." >&2
+fi
+
+# maska_session: filtrerar tshark:s follow-utskrift och döljer lösenord.
+# Efter en lösenordsprompt ("password:"/"passwort:") maskas allt som skickas
+# fram till Enter (\r). Saknas prompt antas den andra avslutade raden vara
+# lösenordet - samma antagande som reservregeln i standardläget.
+maska_session() {
+    # Med --visa-losenord skickas utskriften vidare oförändrad.
+    if [[ "$visa_losenord" == "ja" ]]; then
+        cat
+        return
+    fi
+    awk -v mask="$MASK" '
+        { rader[NR] = $0 }
+        END {
+            # Finns någon lösenordsprompt i strömmen?
+            for (n = 1; n <= NR; n++) {
+                lag = tolower(rader[n])
+                if (index(lag, "password:") > 0 || index(lag, "passwort:") > 0) {
+                    prompt = 1
+                    break
+                }
+            }
+
+            vantar = 0
+            klara = 0
+            for (n = 1; n <= NR; n++) {
+                rad = rader[n]
+                lag = tolower(rad)
+
+                # Inne i lösenordet: hoppa över raderna och skriv en enda
+                # mask när Enter (\r) dyker upp.
+                if (vantar) {
+                    if (index(rad, "\r") > 0) {
+                        print mask
+                        vantar = 0
+                    }
+                    continue
+                }
+
+                # Prompt och lösenord på samma rad.
+                p = index(lag, "password:")
+                if (p == 0) {
+                    p = index(lag, "passwort:")
+                }
+                if (p > 0) {
+                    slut = p + 8          # sista tecknet i prompten
+                    rest = substr(rad, slut + 1)
+                    if (rest ~ /^[ \t\r]*$/) {
+                        # Bara blanksteg efter prompten: lösenordet kommer härnäst.
+                        print rad
+                        vantar = 1
+                    } else {
+                        print substr(rad, 1, slut) " ********"
+                    }
+                    continue
+                }
+
+                # Reservregel: utan prompt antas rad 2 vara lösenordet.
+                if (index(rad, "\r") > 0) {
+                    klara++
+                    if (!prompt && klara == 2) {
+                        print mask
+                        continue
+                    }
+                }
+                print rad
+            }
+
+            # Prompt utan avslutande Enter: skriv ändå ut en mask.
+            if (vantar) {
+                print mask
+            }
+        }
+    '
+}
+
 # visa_session: skriver ut hela telnet-samtalet (båda riktningar), likt
 # "Follow TCP Stream" i Wireshark. Loopar över varje telnet-ström.
 visa_session() {
@@ -101,7 +189,7 @@ visa_session() {
     while IFS= read -r nr; do
         [[ -z "$nr" ]] && continue
         echo "===== Telnet-session (ström $nr) ====="
-        tshark -r "$pcap" -q -z follow,tcp,ascii,"$nr" 2>/dev/null
+        tshark -r "$pcap" -q -z follow,tcp,ascii,"$nr" 2>/dev/null | maska_session
         echo
     done <<< "$strommar"
 }
@@ -123,9 +211,18 @@ fi
 antal=0
 
 # rapportera: skriver ut ett fynd och sparar det i CSV-filen.
+# Lösenordet maskeras om inte --visa-losenord används.
 rapportera() {
-    echo "[!] $1  server=$2  anvandare=$3  losenord=$4  fil=$pcap"
-    echo "$1,$2,$3,$4,$pcap" >> "$csv"
+    local protokoll="$1" server="$2" anvandare="$3" losenord="$4" utskrift csvvarde
+    if [[ "$visa_losenord" == "ja" ]]; then
+        utskrift="$losenord"
+        csvvarde="$losenord"
+    else
+        utskrift="$MASK (${#losenord} tecken)"
+        csvvarde="$MASK"
+    fi
+    echo "[!] $protokoll  server=$server  anvandare=$anvandare  losenord=$utskrift  fil=$pcap"
+    echo "$protokoll,$server,$anvandare,$csvvarde,$pcap" >> "$csv"
     antal=$(( antal + 1 ))
 }
 
