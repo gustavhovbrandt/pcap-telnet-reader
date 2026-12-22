@@ -20,13 +20,14 @@ mot riktig trafik eller riktiga personuppgifter (GDPR).
        |
        +--> --session -> följ hela TCP-strömmen (tshark follow,tcp) -> skriv ut
        |
-       +--> (standard) -> filtrera telnet till port 23
+       +--> (standard) -> läs telnet i båda riktningar
                               |
                               v
-                       bygg ihop tecken till rader
+                       servern frågar "login:" / "Password:"?
                               |
                               v
-                       rad 1 = användare, rad 2 = lösenord
+                       klientens nästa rad = användare / lösenord
+                       (inga prompter i filen -> gissa rad 1 och 2)
                               |
                               v
                        skriv ut + spara till resultat.csv
@@ -46,6 +47,7 @@ Användning:
 
 Exempel:
     ./Klartextjagaren.sh test/telnet-sample.pcap
+    ./Klartextjagaren.sh test/telnet-prompter.pcap
     ./Klartextjagaren.sh --session test/riktig-telnet.pcap
 
 ## Flaggor
@@ -61,6 +63,10 @@ Exit-koder: 0 = ok, 1 = filproblem, 2 = användningsfel, 3 = tshark saknas.
 ## Kända begränsningar
 - Hanterar bara telnet (inte FTP/HTTP/SNMP).
 - Lösenord visas/sparas i klartext (maskering är en planerad förbättring).
-- Antar att rad 1 = användare och rad 2 = lösenord, vilket inte alltid
-  stämmer om inloggningen ligger längre in i sessionen. En robustare
-  lösning är prompt-styrd detektering (planerad).
+- Inloggningen hittas via serverns prompter (login:, username:,
+  password:, passwort:). Ovanliga prompter som inte finns i listan
+  kan missas.
+- Varje försök rapporteras, även misslyckade. Skriptet kan inte se om
+  inloggningen lyckades.
+- Om filen saknar servertrafik gissar skriptet att rad 1 = användare
+  och rad 2 = lösenord, och märker fyndet "telnet(gissning)".
