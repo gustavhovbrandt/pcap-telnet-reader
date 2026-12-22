@@ -6,7 +6,7 @@
 # Avbryt vid oansatta variabler (-u) och fånga fel i pipes (pipefail).
 set -uo pipefail
 
-VERSION="0.2.0"
+VERSION="0.3.0"
 
 # usage: skriver ut hjälptexten (visas med -h/--help eller vid fel).
 usage() {
@@ -106,30 +106,71 @@ csv="resultat.csv"
 echo "protokoll,server,anvandare,losenord" > "$csv"
 
 antal=0
-buffert=""
-server=""
-rader=()
 
-# Telnet skickar ofta ett tecken per paket. Vi bygger ihop tecknen i
-# 'buffert' tills tshark visar \r (Enter) och sparar då raden.
-# Filtret tar bara trafik TILL port 23 (det klienten skriver).
-while IFS=$'\t' read -r dst data; do
-    server="$dst"
-    if [[ "$data" == *'\r'* ]]; then
-        buffert+="${data%%\\r*}"
-        rader+=("$buffert")
-        buffert=""
-    else
-        buffert+="$data"
-    fi
-done < <(tshark -r "$pcap" -Y "telnet && tcp.dstport == 23" \
-         -T fields -e ip.dst -e telnet.data 2>/dev/null)
-
-# Enkel (medveten) förenkling: anta rad 1 = användare, rad 2 = lösenord.
-if [[ ${#rader[@]} -ge 2 ]]; then
-    echo "[!] telnet  server=$server  anvandare=${rader[0]}  losenord=${rader[1]}"
-    echo "telnet,$server,${rader[0]},${rader[1]}" >> "$csv"
+# rapportera: skriver ut ett fynd och sparar det i CSV-filen.
+rapportera() {
+    echo "[!] $1  server=$2  anvandare=$3  losenord=$4"
+    echo "$1,$2,$3,$4" >> "$csv"
     antal=$(( antal + 1 ))
+}
+
+# Prompt-styrd detektering: vi läser trafiken i BÅDA riktningarna.
+# Servern (port 23) frågar "login:" eller "Password:", och klientens
+# nästa rad är svaret. Då spelar det ingen roll var i sessionen
+# inloggningen sker, och flera försök i rad hittas också.
+serverbuffert=""   # vad servern har skickat sedan klientens senaste rad
+klientbuffert=""   # tecken som klienten skrivit på den pågående raden
+vantar=""          # "user" eller "pass" när servern just frågat
+anvandare=""
+server=""
+serverdata="nej"   # blir "ja" om filen innehåller text från servern
+klientrader=()     # alla klientrader, används bara som reserv (se nedan)
+
+while IFS=$'\t' read -r srcport src dst data; do
+    if [[ "$srcport" == "23" ]]; then
+        # Paket FRÅN servern: samla texten och leta efter en prompt.
+        [[ -n "$data" ]] && serverdata="ja"
+        serverbuffert+="$data"
+        server="$src"
+        lag="${serverbuffert,,}"   # ,, = gör om till små bokstäver
+        # Prompten måste stå SIST i texten (bara mellanslag efter).
+        # Därför ger "Last login: Sat Nov 27..." ingen falsk träff.
+        if [[ "$lag" =~ (login|username):[[:space:]]*$ ]]; then
+            vantar="user"
+        elif [[ "$lag" =~ (password|passwort):[[:space:]]*$ ]]; then
+            vantar="pass"
+        fi
+        continue
+    fi
+
+    # Paket FRÅN klienten: bygg ihop tecken tills Enter (\r) kommer.
+    server="$dst"
+    if [[ "$data" != *'\r'* ]]; then
+        klientbuffert+="$data"
+        continue
+    fi
+    rad="$klientbuffert${data%%\\r*}"
+    klientbuffert=""
+    serverbuffert=""   # nästa prompt ska matchas mot ny servertext
+    klientrader+=("$rad")
+
+    if [[ "$vantar" == "user" ]]; then
+        anvandare="$rad"
+    elif [[ "$vantar" == "pass" ]]; then
+        # Lösenord utan användarnamn före (t.ex. su eller en router).
+        rapportera "telnet" "$server" "${anvandare:-(okänd)}" "$rad"
+        anvandare=""
+    fi
+    vantar=""
+done < <(tshark -r "$pcap" -Y "telnet" -T fields -E aggregator=' ' \
+         -e tcp.srcport -e ip.src -e ip.dst -e telnet.data 2>/dev/null)
+
+# Reserv: vissa testfiler innehåller bara klientens trafik, utan
+# några prompter. Då gissar vi som förut att rad 1 = användare och
+# rad 2 = lösenord, och märker fyndet som en gissning.
+if [[ "$serverdata" == "nej" && ${#klientrader[@]} -ge 2 ]]; then
+    echo "OBS: inga serverprompter i filen, gissar på rad 1 och 2."
+    rapportera "telnet(gissning)" "$server" "${klientrader[0]}" "${klientrader[1]}"
 fi
 
 echo "Klart: $antal fynd. Sparat i $csv"
