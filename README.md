@@ -56,13 +56,34 @@ Exempel:
     -s, --session    Skriv ut hela telnet-sessionen (båda riktningar),
                      likt Follow TCP Stream i Wireshark
     -i, --info       Förklara varför telnet är osäkert
+    --visa-losenord  Visa lösenord i klartext (maskeras annars)
     (ingen flagga)   Leta efter klartextinloggningar och spara till CSV
 
 Exit-koder: 0 = ok, 1 = filproblem, 2 = användningsfel, 3 = tshark saknas.
-)
+
+## Maskering av lösenord
+Lösenord maskeras som standard, både i terminalen och i `resultat.csv`.
+I terminalen visas `********` följt av lösenordets längd, och i CSV-filen
+sparas bara `********`. Formatet på CSV-filen är oförändrat.
+
+    ./Klartextjagaren.sh test/telnet-prompter.pcap
+    [!] telnet  server=10.0.0.23  anvandare=elsa  losenord=******** (6 tecken)  fil=...
+
+Även `--session` maskerar lösenord: efter en lösenordsprompt skrivs en
+maskerad rad i stället för det klienten skickade, fram till Enter. Saknas
+prompter i filen maskas den andra raden, samma antagande som reservregeln.
+
+Behöver du se det faktiska värdet (t.ex. för att verifiera ett fynd) kan du
+använda `--visa-losenord`. Då varnar skriptet i terminalen, eftersom lösenordet
+då hamnar i klartext både i utskriften och i CSV-filen.
+
+    ./Klartextjagaren.sh --visa-losenord test/telnet-prompter.pcap
+
 ## Kända begränsningar
 - Hanterar bara telnet (inte FTP/HTTP/SNMP).
-- Lösenord visas/sparas i klartext (maskering är en planerad förbättring).
+- Maskeringen i `--session` bygger på att servern frågar efter lösenord med
+  `password:` eller `passwort:`. Saknas prompten maskas i stället den andra
+  raden, vilket kan dölja fel rad om filen saknar inloggning.
 - Inloggningen hittas via serverns prompter (login:, username:,
   password:, passwort:). Ovanliga prompter som inte finns i listan
   kan missas.
