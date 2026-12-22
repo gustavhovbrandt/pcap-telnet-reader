@@ -113,16 +113,19 @@ if [[ "$mode" == "session" ]]; then
 fi
 
 # Standardläge: leta efter inloggningar och spara till CSV.
-# Skriv rubrikraden i CSV-filen (> skriver över en gammal fil).
+# Skriv bara rubrikraden om CSV-filen saknas eller är tom, så att
+# resultat från tidigare körningar inte skrivs över.
 csv="resultat.csv"
-echo "protokoll,server,anvandare,losenord" > "$csv"
+if [[ ! -s "$csv" ]]; then
+    echo "protokoll,server,anvandare,losenord,fil" > "$csv"
+fi
 
 antal=0
 
 # rapportera: skriver ut ett fynd och sparar det i CSV-filen.
 rapportera() {
-    echo "[!] $1  server=$2  anvandare=$3  losenord=$4"
-    echo "$1,$2,$3,$4" >> "$csv"
+    echo "[!] $1  server=$2  anvandare=$3  losenord=$4  fil=$pcap"
+    echo "$1,$2,$3,$4,$pcap" >> "$csv"
     antal=$(( antal + 1 ))
 }
 
