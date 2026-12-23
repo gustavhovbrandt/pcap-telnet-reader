@@ -201,11 +201,22 @@ if [[ "$mode" == "session" ]]; then
 fi
 
 # Standardläge: leta efter inloggningar och spara till CSV.
-# Skriv bara rubrikraden om CSV-filen saknas eller är tom, så att
-# resultat från tidigare körningar inte skrivs över.
+# Kontrollera CSV-formatet utan att skriva över tidigare resultat.
 csv="resultat.csv"
+csv_rubrik="protokoll,server,anvandare,losenord,fil"
+
 if [[ ! -s "$csv" ]]; then
-    echo "protokoll,server,anvandare,losenord,fil" > "$csv"
+    printf '%s\n' "$csv_rubrik" > "$csv" || exit 1
+else
+    if ! IFS= read -r befintlig_rubrik < "$csv"; then
+        echo "Fel: kunde inte läsa rubriken i '$csv'." >&2
+        exit 1
+    fi
+
+    if [[ "$befintlig_rubrik" != "$csv_rubrik" ]]; then
+        echo "Fel: '$csv' har ett annat CSV-format. Spara undan filen och kör igen." >&2
+        exit 1
+    fi
 fi
 
 antal=0
