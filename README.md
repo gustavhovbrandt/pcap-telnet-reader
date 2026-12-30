@@ -97,7 +97,7 @@ då hamnar i klartext både i utskriften och i CSV-filen.
 - Om filen saknar servertrafik gissar skriptet att rad 1 = användare
   och rad 2 = lösenord, och märker fyndet "telnet(gissning)".
 
-  === Klartextjägaren: klistra in längst ner i README.md ===
+  === Klartextjägaren ===
 ## Skärmdumpar
 Körning mot en mapp med testfiler:
 ![Körning av Klartextjägaren](Dump1.png)
