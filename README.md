@@ -46,10 +46,15 @@ Användning:
     ./Klartextjagaren.sh <fil.pcap>
 
 Exempel:
+
     ./Klartextjagaren.sh test/telnet-sample.pcap
     ./Klartextjagaren.sh test/telnet-prompter.pcap
     ./Klartextjagaren.sh --session test/riktig-telnet.pcap
 
+För att köra en hel mapp:
+
+    cd ~/kod/pcap-telnet-reader
+    for f in test/*.pcap; do ./Klartextjagaren.sh "$f" | grep '^\[!'; done
 ## Flaggor
     -h, --help       Visa hjälptext
     -v, --version    Visa version
@@ -91,3 +96,10 @@ då hamnar i klartext både i utskriften och i CSV-filen.
   inloggningen lyckades.
 - Om filen saknar servertrafik gissar skriptet att rad 1 = användare
   och rad 2 = lösenord, och märker fyndet "telnet(gissning)".
+
+  === Klartextjägaren: klistra in längst ner i README.md ===
+## Skärmdumpar
+Körning mot en mapp med testfiler:
+![Körning av Klartextjägaren](Dump1.png)
+Fynden i resultat.csv:
+![Fynd i resultat.csv](Dump2.png)
